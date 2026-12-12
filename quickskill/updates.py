@@ -1,4 +1,4 @@
-"""Check a fixed public endpoint. Never execute or follow links from the response."""
+"""Only contact fixed GitHub endpoints and validate release tags before display."""
 
 import json
 import re
@@ -32,10 +32,17 @@ class Updates:
             self.manual |= manual
             return
         self.manual = manual
-        request = QNetworkRequest(QUrl(API))
+        self.request(False)
+
+    def request(self, use_page):
+        self.use_page = use_page
+        request = QNetworkRequest(QUrl(LATEST if use_page else API))
+        request.setAttribute(
+            QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy
+        )
         request.setRawHeader(b"User-Agent", b"quick-skill")
         request.setTransferTimeout(8000)
-        self.reply = self.network.get(request)
+        self.reply = self.network.head(request) if use_page else self.network.get(request)
         self.reply.finished.connect(self.done)
 
     def done(self):
@@ -43,7 +50,22 @@ class Updates:
         reply.deleteLater()
         parent = QApplication.activeModalWidget() or self.parent
         try:
-            tag = json.loads(bytes(reply.readAll()))["tag_name"]
+            if self.use_page:
+                # Read GitHub's Location header without following an arbitrary URL.
+                target = reply.attribute(QNetworkRequest.RedirectionTargetAttribute)
+                if not isinstance(target, QUrl):
+                    raise ValueError("未找到发布标签")
+                url = QUrl(LATEST).resolved(target).toString()
+                prefix = LATEST.removesuffix("latest") + "tag/"
+                if not url.startswith(prefix):
+                    raise ValueError("发布地址不匹配")
+                tag = url[len(prefix) :]
+            else:
+                status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+                if status in (403, 429):
+                    self.request(True)
+                    return
+                tag = json.loads(bytes(reply.readAll()))["tag_name"]
             available = version(tag) > version(__version__)
         except (ValueError, KeyError, TypeError):
             if self.manual:

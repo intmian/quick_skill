@@ -222,3 +222,31 @@ class DesktopTests(unittest.TestCase):
         app.processEvents()
         self.assertEqual(e.preview.scroll.horizontalScrollBar().maximum(), 0)
         e.close()
+
+    def test_update_fallback_does_not_follow_unknown_links(self):
+        from unittest.mock import Mock
+
+        from PySide6.QtCore import QUrl
+
+        from quickskill.updates import LATEST
+
+        updates = self.w.updates
+        updates.network = Mock()
+        api = updates.network.get.return_value
+        api.attribute.return_value = 403
+        page = updates.network.head.return_value
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as prompt:
+            updates.check(False)
+            updates.check(True)
+            updates.done()
+            self.assertEqual(updates.network.head.call_args.args[0].url().toString(), LATEST)
+            page.attribute.return_value = QUrl("/intmian/quick_skill/releases/tag/v2.1.0")
+            updates.done()
+            self.assertEqual(prompt.call_args.args[1], "发现新版本")
+            prompt.reset_mock()
+            updates.check(False)
+            updates.done()
+            page.attribute.return_value = QUrl("https://example.org/releases/tag/v3.0")
+            updates.done()
+            prompt.assert_not_called()
+            self.assertIsNone(updates.reply)
