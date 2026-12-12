@@ -1,6 +1,14 @@
 # Quick Skill · 快速施法
 
-在 Windows 上把一串键盘和鼠标动作绑到一个快捷键。可以单独指定长按、插入等待，也能先看时间线，确认每一步会在什么时候执行。
+> `quick_skill`，如一把翩跹的琴箫，倾听你指尖的节奏，是一款崭新的键盘宏管理工具。在这个光怪陆离的数字王国里，它为你创造了一个轻盈的旋律，让你尽享键盘之美。此刻，让我们一同漫游在`quick_skill`的音符之海。
+
+当年写了七条功能特点，光是「等一会儿」就有「延时花语」「技能前奏」「节拍定制」三种说法。
+
+然后忘了写怎么等一会儿。
+
+`等待200ms`。
+
+这是个 Windows 键鼠宏小工具。比如你想按一下 `Alt+Q`，让它帮你按个 W，等一会儿，再按个 E。
 
 **Windows 10 / 11 x64**　·　[正式版本](https://github.com/intmian/quick_skill/releases)　·　[Windows 构建](https://github.com/intmian/quick_skill/actions/workflows/windows.yml)　·　[反馈问题](https://github.com/intmian/quick_skill/issues)
 
@@ -25,6 +33,22 @@
 5. **按 F12 停止监听**，或点窗口里的「停止监听」。默认点 × 会收起到托盘并保持监听状态。双击托盘图标恢复，右键可退出。没有托盘时，关闭窗口会直接退出。
 
 触发键本身也会传给前台程序，请避开已有快捷键。建议在设置里把前台限制填为目标进程名，例如 `notepad.exe`。只在获准使用自动化的程序中启用。
+
+## 当年拿它干什么
+
+### 地狱潜兵 2
+
+一键搓招与磁轨炮不安全模式定时最大威力释放。
+
+![旧版 hd2 方案里的方向键序列和鼠标长按](docs/legacy/helldivers-2.png)
+
+图里 `Alt+1` 那行填 `上 下 右 右 左`。「按住左键（52ms）」在旧版得写 `lp52`，现在也可以写 `鼠标左键@52ms`。图是当年的图，数值仅供考古。
+
+### 某些游戏一键破红甲接羊刀
+
+![某些游戏，方案名已打码](docs/legacy/sheep.png)
+
+为严谨起见，游戏名已隐去。
 
 ## 写一条宏
 
@@ -79,6 +103,34 @@
 
 新版保存前会备份已有文件。损坏的配置不会在启动时被清空。旧版不理解部分新语法，回退时请使用原始备份。
 
+## 给当年的说明书打个补丁
+
+老图上写着 `空200ms`，当年你真往里填 `空200ms`，它说你填错了。
+
+老版要填的是下面第一行。现在任选一行都行。
+
+```text
+w `200 e
+W 空200ms E
+W 等待200ms E
+```
+
+<details>
+<summary>看看当年那把「翩跹的琴箫」长什么样</summary>
+
+![旧版主窗口，Alt+Q 对应 W、等待 200 毫秒、E](docs/legacy/normal.png)
+![旧版新增方案的下拉菜单](docs/legacy/profiles.png)
+
+还有一张按键测试图。按了一次 `Alt+W`，松开 Alt，接着响了三声。
+
+![旧版键盘测试记录，Alt+W 后依次按下并松开三次 E](docs/legacy/sequence.png)
+
+`E E E`。
+
+</details>
+
+如果还有哪个地方写得像「延时花语」，欢迎[提个 Issue](https://github.com/intmian/quick_skill/issues)。[当年的置顶问答](https://github.com/intmian/quick_skill/issues/11)也还在，里面讲的是 1.x 的行为。
+
 ## 从源码运行和打包
 
 Windows 上建议使用 64 位 Python 3.13，在项目根目录运行。
@@ -97,5 +149,9 @@ python packaging/windows.py
 ```
 
 产物为 `dist/QuickSkill-Windows-x64.zip`。GitHub Actions 的 Windows portable 工作流会测试、构建、解压并启动产物，成功后可从 Artifacts 下载。构建细节、Windows 验收和已知边界见[维护说明](ai-doc/maintenance.md)。
+
+## 交响之旅
+
+携手`Quick_Skill`，让我们共赴一场数字交响之旅。如风轻拂琴弦，键盘在指尖舞动，创造属于你独特的数字旋律。愿你在这场音符的舞台上，找到数字世界的和谐与美妙。
 
 [Apache License 2.0](LICENSE) · [第三方组件](packaging/NOTICE.txt)
