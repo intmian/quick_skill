@@ -25,6 +25,18 @@ def InputToShow(key):
     else:
         return key
 
+def format_combo(combo):
+    trigger = combo["trigger_key"]
+    label = {
+        "x1": "鼠标侧后键",
+        "x2": "鼠标侧前键",
+        "MLeft": "鼠标左键",
+        "MRight": "鼠标右键",
+    }.get(trigger, trigger)
+    sequence = " ".join(InputToShow(key) for key in combo["sequence"])
+    return f"{label}: {sequence}"
+
+
 # 界面管理
 class ui:
     def __init__(self):
@@ -173,41 +185,14 @@ class ui:
         self.start_button.config(state="normal")
         self.stop_button.config(state="disabled")
         self.clear_button.config(state="normal")
-        str_list = []
-        for combo in cast_list:
-            trigger_key = combo["trigger_key"]
-            if trigger_key == "x1":
-                trigger_key = "鼠标侧后键"
-            elif trigger_key == "x2":
-                trigger_key = "鼠标侧前键"
-            elif trigger_key == "MLeft":
-                trigger_key = "鼠标左键"
-            elif trigger_key == "MRight":
-                trigger_key = "鼠标右键"
-            sequence = ""
-            for key in combo["sequence"]:
-                sequence += InputToShow(key)
-                sequence += " "
-            str_list.append(f"{trigger_key}: {sequence}")
+        str_list = [format_combo(combo) for combo in cast_list]
         str_list.append("<双击新增|双击已有项删除>")
         self.combobox.set(cast_name)
         self.update_list(str_list)
     
     # 外部添加某个快捷键
     def on_add_combo(self,combo):
-        trigger_key = combo["trigger_key"]
-        if trigger_key == "x1":
-            trigger_key = "鼠标侧后键"
-        elif trigger_key == "x2":
-            trigger_key = "鼠标侧前键"
-        elif trigger_key == "MLeft":
-            trigger_key = "鼠标左键"
-        elif trigger_key == "MRight":
-            trigger_key = "鼠标右键"
-        sequence = ""
-        for key in combo["sequence"]:
-            sequence += InputToShow(key)
-        self.listbox.insert(tk.END, f"{trigger_key}: {sequence}")
+        self.listbox.insert(tk.END, format_combo(combo))
         # 将<双击新增|双击已有项删除>移到最后
         for i in range(len(self.listbox.get(0, tk.END)) - 1):
             if self.listbox.get(i) == "<双击新增|双击已有项删除>":
