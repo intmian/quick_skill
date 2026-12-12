@@ -4,3 +4,12 @@ __pycache__
 /quick.json
 /pack/gui.exe
 pack.rar
+
+.venv/
+.ruff_cache/
+/build/
+/dist/
+/*.json.bak
+/*.lock
+/pack/QuickSkill.exe
+/packaging/quickskill.ico

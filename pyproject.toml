@@ -1,0 +1,6 @@
+[tool.ruff]
+line-length = 105
+target-version = "py39"
+
+[tool.ruff.lint]
+extend-select = ["I"]

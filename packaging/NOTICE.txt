@@ -1,0 +1,18 @@
+Quick Skill | https://github.com/intmian/quick_skill
+Application source in runtime/gui.py, runtime/quick_mgr.py and runtime/quickskill.
+Application license: Apache-2.0 (LICENSE).
+
+Bundled separately, without changes to library binaries:
+- CPython 3.13.17 Windows embeddable distribution. See runtime/LICENSE.txt.
+  https://www.python.org/downloads/release/python-31317/
+- Qt 6.8.3, Qt for Python (PySide6 Essentials) and Shiboken 6.8.3
+  Copyright The Qt Company Ltd. and other contributors.
+  Distributed under LGPL v3. See LGPL-3.0.txt and GPL-3.0.txt.
+  These libraries are dynamically linked. You may modify or replace them with
+  compatible versions, and reverse engineer to debug such modifications.
+  Corresponding sources and build instructions:
+  https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
+  https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
+  https://doc.qt.io/qtforpython-6/building_from_source/
+- Microsoft Visual C++ runtime components are supplied by the upstream
+  Windows redistributable packages and remain subject to their terms.

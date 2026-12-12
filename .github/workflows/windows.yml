@@ -1,0 +1,77 @@
+name: Windows portable
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            packaging/requirements.txt
+      - run: python -m pip install -r requirements.txt -r packaging/requirements.txt
+      - name: Test desktop, storage and Win32 hook lifecycle
+        run: python -m unittest discover -s tests -v
+      - name: Build and verify portable package
+        run: python packaging/windows.py
+      - name: Start packaged app from an unrelated folder
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          Expand-Archive dist/QuickSkill-Windows-x64.zip -DestinationPath "build/便携 测试"
+          $folder = Resolve-Path "build/便携 测试/QuickSkill"
+          $exe = Join-Path $folder QuickSkill.exe
+          $process = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+          if (!$process.WaitForExit(30000)) { throw "Application did not exit in time" }
+          if ($process.ExitCode -ne 0) { throw "Application failed with code $($process.ExitCode)" }
+          if (Test-Path "$folder/quick-skill.lock") { throw "Lock still present" }
+      - name: Record SHA-256 of the tested ZIP
+        shell: pwsh
+        run: |
+          $file = "QuickSkill-Windows-x64.zip"
+          $hash = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content "dist/$file.sha256" -Encoding ascii
+          Write-Output "$hash  $file"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: QuickSkill-Windows-x64
+          path: dist/QuickSkill-Windows-x64.zip*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v2.0.0' && github.repository == 'intmian/quick_skill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: QuickSkill-Windows-x64
+          path: dist
+      - name: Verify and publish the tested Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum -c QuickSkill-Windows-x64.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Quick Skill 2.0.0 · Windows x64" --notes-file ../docs/v2.0.0.md \
+            QuickSkill-Windows-x64.zip QuickSkill-Windows-x64.zip.sha256

@@ -1,100 +1,32 @@
-# 基础架构
+# 架构与线程约束
 
-## 技术栈
+## 启动
 
-- 语言：Python
-- UI：Tkinter / ttk
-- 键盘监听与模拟：`keyboard`
-- 鼠标监听与模拟：`pynput.mouse`
-- Windows 权限与 DPI：`ctypes.windll`
-- 打包：`pyinstaller`，由 `pack.bat` 调用
-- 持久化：项目运行目录下的 `quick.json` 和 `setting.json`
+从源码运行时入口是 `gui.py`。便携包的 `QuickSkill.exe` 以自身所在目录定位 `runtime/pythonw.exe`，在 runtime 下运行 `-B -m gui`。嵌入式 Python 的 `python313._pth` 只包含标准库压缩包和 runtime 目录。配置与锁文件留在 exe 旁边。
 
-## 顶层文件职责
+Qt 进程通过 `QLockFile` 阻止同一目录重复启动。先读取配置，默认只编辑，不自动开始监听。若设置了全局开关，则启动钩子以便接收开关。没有自动提权。非 Windows 环境可做离屏编辑测试，无真实输入后端。
 
-| 文件 | 职责 |
+## 组件
+
+| 模块 | 责任 |
 | --- | --- |
-| `gui.py` | 程序入口、Tkinter 界面、用户事件编排、管理员权限重启 |
-| `quick_mgr.py` | 宏方案读写、键鼠监听注册、宏执行时间线生成与输入模拟 |
-| `pack.bat` | 使用 PyInstaller 打包 `gui.py` 为单文件 Windows 程序 |
-| `readme.md` | 面向用户的项目介绍、使用说明和注意事项 |
-| `pack/quick.json` | 打包目录中的默认宏方案数据，当前为空对象 |
-| `pack/setting.json` | 打包目录中的默认全局延迟设置 |
+| `gui.py` | 窗口、方案、搜索、监听状态、托盘、生命周期 |
+| `quickskill/theme.py`、`widgets.py` | 明暗配色、控件、时间带和模拟播放 |
+| `quickskill/dialogs.py` | 触发键录入、序列编辑、设置、帮助 |
+| `quickskill/table.py` | 模型和按可见行绘制的代理，过滤后仍保留源行索引 |
+| `quickskill/sequence.py` | 键名、不可变动作、毫秒时间线，纯函数有界缓存 |
+| `quickskill/storage.py` | 结构检查、冲突检查、导入合并、原子写文件 |
+| `quick_mgr.py` | 触发状态、取消、后台执行和异常释放 |
+| `quickskill/windows.py` | Win32 ABI、钩子线程、窗口检查、输入与计时 |
+| `quickskill/updates.py` | Qt 异步查询 GitHub 最新正式版本，只打开固定发布页 |
 
-## 运行时分层
+## 执行
 
-```mermaid
-flowchart TD
-    A["gui.py main()"] --> B["管理员权限检查"]
-    B --> C["mgr(ui(), QuickCastManager())"]
-    C --> D["ui: Tkinter 界面与控件状态"]
-    C --> E["QuickCastManager: 配置、监听、宏执行"]
-    D --> F["用户选择方案/新增宏/开始停止监听"]
-    F --> C
-    C --> E
-    E --> G["keyboard 热键监听"]
-    E --> H["pynput mouse 监听"]
-    E --> I["keyboard / pynput 模拟输入"]
-    E --> J["quick.json / setting.json"]
-```
+1. 启动监听前完整编译所选方案。用规范键名的 frozenset 查找触发键。组合键不区分录入顺序，运行时匹配当前已按下的完整键集合。
+2. Win32 线程安装键盘和鼠标低级钩子，运行消息循环。输入始终向后传递。跳过注入事件和鼠标移动，避免反馈循环。回调只更新按键集合、检查触发和唤醒工作线程。不要在回调中休眠、查询进程路径或调用 Qt 控件。
+3. 只运行一条宏，无积压队列。工作线程校验目标进程，排除自身窗口，最多等 3 秒让修饰键和会与输出冲突的键松开。普通触发键按住不会连发。
+4. 同一时间线用于界面和执行，真实执行可选浮动。工作线程用单调时钟计算绝对截止点，可取消等待。只在播放期间成对申请和释放系统计时精度。每步检查前台窗口，等待较长时也会定期检查。系统调度会影响实际按下时长。
+5. 组合按下后逆序释放。F12 和全局停止直接设置取消事件，清空绑定。异常路径也尝试释放已成功按下的键。工作线程通过 Qt 排队信号反馈给主线程。
+6. 未配置全局开关时停止会卸载钩子。退出时通知工作线程结束，再退出钩子的消息循环。收起托盘与退出是两个动作。
 
-## 核心类
-
-### `gui.ui`
-
-纯界面层，负责：
-
-- 创建固定大小的 Tkinter 主窗口。
-- 创建方案选择框、宏列表、开始/停止/删除按钮、延迟输入框。
-- 暴露事件绑定方法，例如 `set_select()`、`set_click_start()`、`set_listbox_double_click()`。
-- 根据业务状态切换控件启停状态，例如 `on_start()`、`on_stop()`、`on_select_cast()`。
-- 将内部 token 转成用户可读文案，例如鼠标侧键、方向键、空延迟。
-
-### `gui.mgr`
-
-界面和业务之间的协调层，负责：
-
-- 初始化已有方案并刷新 UI。
-- 处理用户事件：选择方案、开始监听、停止监听、删除方案、新增宏、删除宏。
-- 将输入框中的延迟参数保存到 `QuickCastManager.settings`。
-- 将用户输入的宏序列做基础校验，然后调用 `QuickCastManager.add_combo_to_cast()`。
-
-### `quick_mgr.QuickCastManager`
-
-核心业务层，负责：
-
-- 加载和保存 `setting.json`、`quick.json`。
-- 启动全局鼠标监听器。
-- 为选中方案注册键盘热键或鼠标触发键。
-- 停止监听时清理键盘热键和鼠标触发映射。
-- 执行宏：把用户配置的序列转换成按下/释放事件时间线，再按时间顺序模拟键鼠输入。
-
-## 启动流程
-
-1. 运行 `gui.py`。
-2. `main()` 检查当前进程是否具有管理员权限。
-3. 如果没有管理员权限，弹出提示并通过 `ShellExecuteW(..., "runas", ...)` 以管理员权限重启。
-4. 初始化随机种子。
-5. 创建 `ui()` 和 `QuickCastManager()`，再交给 `mgr` 连接界面事件和业务逻辑。
-6. `QuickCastManager` 读取 `setting.json` 和 `quick.json`，不存在时创建默认文件。
-7. 如果没有任何宏方案，`mgr` 强制用户创建第一个方案。
-8. 进入 Tkinter `mainloop()`。
-
-## 监听与执行流程
-
-1. 用户在界面选择方案并点击“开始”。
-2. `mgr.on_ui_start()` 保存当前延迟参数。
-3. `QuickCastManager.run_listener(cast_name)` 遍历该方案下的所有 combo。
-4. 普通键盘触发键通过 `keyboard.add_hotkey()` 注册。
-5. 鼠标触发键保存在 `mouse_combo` 中，由启动时创建的 `pynput.mouse.Listener` 统一分发。
-6. 触发后调用 `run_combo(combo)`。
-7. `run_combo()` 使用 `lock` 防止宏重入，并等待 `alt` 键释放。
-8. 宏序列被展开成 `(key, pressed, timestamp)` 事件列表。
-9. 事件按 timestamp 排序后依次执行，键盘事件走 `keyboard.press/release`，鼠标事件走 `pynput.mouse.Controller`。
-
-## 当前边界
-
-- 主要面向 Windows，依赖 `ctypes.windll`、管理员权限和 Windows DPI API。
-- 持久化文件使用相对路径，因此运行目录会影响 `quick.json` 和 `setting.json` 的实际位置。
-- 监听是全局级别的，没有按前台窗口过滤。`quick_mgr.py` 顶部已有 TODO，计划未来避免在非目标窗口误触。
-- `run_combo()` 使用单个布尔锁阻止并发宏执行，当前不支持多个宏重叠执行。
+模拟播放仅推进 Qt 定时器。不得在编辑器中直接调用真实发键逻辑。
