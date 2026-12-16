@@ -284,9 +284,7 @@ class Window(QMainWindow):
     def selection(self):
         index = self.index()
         self.preview.setVisible(index is not None)
-        self.preview.load(
-            self.model.rows[index].slots if index is not None else (), self.store.settings["jitter"]
-        )
+        self.preview.load(self.model.rows[index].plan if index is not None else None)
         if not self.running:
             error = self.model.rows[index].error if index is not None else ""
             self.feedback.setText(
@@ -616,6 +614,14 @@ def application():
 
 def main():
     app = application()
+    if "--smoke-test" in sys.argv:
+        # Stylesheet icons require Qt's SVG image plugin, even when QSvgRenderer works.
+        from PySide6.QtGui import QPixmap
+
+        assets = Path(__file__).resolve().parent / "quickskill"
+        for filename in ("chevron-up.svg", "chevron-down.svg", "check.svg", "check-dark.svg"):
+            if QPixmap(str(assets / filename)).isNull():
+                return 2
     folder = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     if (folder / "python313._pth").exists():
         folder = folder.parent

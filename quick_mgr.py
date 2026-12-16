@@ -4,10 +4,10 @@ import threading
 from contextlib import nullcontext
 from time import monotonic
 
-from quickskill.sequence import MODIFIERS, timeline
+from quickskill.sequence import MODIFIERS, Macro, schedule
 
 
-def play(slots, send, cancelled, valid, clock=monotonic):
+def play(slots, send, cancelled, valid, clock=monotonic, progress=None):
     """Wait against the original deadline, including leading and trailing waits."""
     start = clock()
     held = []
@@ -36,6 +36,8 @@ def play(slots, send, cancelled, valid, clock=monotonic):
         for slot in slots:
             if not wait(slot.start):
                 return False
+            if progress:
+                progress(slot)
             for key in slot.step.keys:
                 if cancelled.is_set():
                     return False
@@ -111,13 +113,13 @@ class QuickCastManager:
                 else:
                     event = "start"
             elif self.bindings and self.job is None:
-                steps = self.bindings.get(frozenset(self.down))
-                if steps:
+                macro = self.bindings.get(frozenset(self.down))
+                if macro:
                     foreground = self.device.foreground()
                     if not foreground:
                         return
                     self.cancel = threading.Event()
-                    self.job = (steps, self.timing, self.target, foreground, self.cancel)
+                    self.job = (macro, self.timing, self.target, foreground, self.cancel)
                     self.ready.set()
         if event:
             self.notify(event, "")
@@ -139,7 +141,7 @@ class QuickCastManager:
                 with self.guard:
                     self.job = None
 
-    def _run(self, steps, timing, target, window, cancel):
+    def _run(self, macro, timing, target, window, cancel):
         def valid():
             return self.device.foreground() == window
 
@@ -149,7 +151,9 @@ class QuickCastManager:
             self.notify("status", "前台窗口不匹配，已跳过")
             return
         # Do not send Ctrl/Alt etc. into the target, or release a held trigger.
-        blocked = set(MODIFIERS).union(*(s.keys for s in steps))
+        if not isinstance(macro, Macro):
+            macro = Macro(macro)
+        blocked = set(MODIFIERS).union(*(s.keys for s in macro.steps))
         deadline = monotonic() + 3
         while True:
             with self.guard:
@@ -160,10 +164,16 @@ class QuickCastManager:
             if monotonic() >= deadline:
                 self.notify("status", "请松开触发键后重试")
                 return
-        slots = timeline(steps, timing, live=True)
+        slots = schedule(macro, timing, live=True)
+
+        def progress(slot):
+            if macro.rounds > 1 and slot.index == 0 and slot.iteration == 1:
+                self.notify("status", f"执行中 · 第 {slot.cycle}/{macro.rounds} 轮")
+
         with getattr(self.device, "precision_timer", nullcontext)():
-            completed = play(slots, self.device.send, cancel, valid)
+            completed = play(slots, self.device.send, cancel, valid, progress=progress)
         if completed:
-            self.notify("status", f"已执行 · {len(steps)} 步")
+            count = sum(s.count for s in macro.steps if s.keys) * macro.rounds
+            self.notify("status", f"已执行 {macro.rounds} 轮 · {count} 次操作")
         elif not cancel.is_set():
             self.notify("status", "前台窗口已切换，已中止")

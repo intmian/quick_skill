@@ -1,22 +1,49 @@
-from PySide6.QtCore import Qt, Signal
+from dataclasses import asdict, dataclass, replace
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QLineEdit,
+    QListWidget,
     QMenu,
     QMessageBox,
-    QPlainTextEdit,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QTextBrowser,
 )
 
 from . import __version__
-from .sequence import MOUSE, VK, label, parse, timeline, tokens_of, trigger
-from .storage import compile_item, options, timing
+from .cards import Cards, Percentages, Recorder, key_name, modifiers, spin
+from .sequence import (
+    MAX_REPEAT,
+    MAX_STEPS,
+    MOUSE,
+    VK,
+    Macro,
+    Plan,
+    Step,
+    chord,
+    label,
+    parse,
+    trigger,
+)
+from .storage import (
+    action_tokens,
+    compile_macro,
+    decode_action,
+    encode_action,
+    macro_options,
+    options,
+    timing,
+    validate_trigger,
+)
 from .theme import colors as c
-from .widgets import Preview, box, button, caption, rule
+from .widgets import ChoiceBox, Preview, box, button, caption, rule
 
 
 class Capture(QLineEdit):
@@ -60,35 +87,11 @@ class Capture(QLineEdit):
             return
         if event.key() in (Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta):
             return
-        from PySide6.QtGui import QKeySequence
-
-        key = QKeySequence(event.key()).toString().lower()
-        key = {
-            "pgdown": "pagedown",
-            "pgup": "pageup",
-            "pgdn": "pagedown",
-            "del": "delete",
-            "ins": "insert",
-            "return": "enter",
-            "space": "space",
-            chr(96): "grave",
-        }.get(key, key)
-        if event.modifiers() & Qt.KeypadModifier and key.isdigit():
-            key = "num" + key
+        key = key_name(event)
         if key not in VK:
             self.setText("未识别，请换键或按 Esc")
             return
-        mods = [
-            name
-            for flag, name in (
-                (Qt.ControlModifier, "ctrl"),
-                (Qt.AltModifier, "alt"),
-                (Qt.ShiftModifier, "shift"),
-                (Qt.MetaModifier, "win"),
-            )
-            if event.modifiers() & flag
-        ]
-        self.finish(label(mods + [key]))
+        self.finish(label(modifiers(event) + [key]))
 
 
 def capture_row(field):
@@ -111,21 +114,14 @@ def help_dialog(parent):
     browser.setHtml(
         """
     <style>p,li {line-height:145%;} h3 {color:#CAFA62;} b {color:#CEFA7B;}</style>
-    <p>添加宏，填入触发键 <b>Alt+Q</b> 和动作 <b>W 等待200ms E</b>。
-    点击模拟播放检查顺序，保存后开始监听。在空白记事本按下并松开 Alt+Q，观察输入。
-    测试前切到英文输入法。</p>
-    <h3>每一步用空格分开</h3>
-    <p><b>上 下 Z</b>　连续按三个键。方向键也可写 Up Down Left Right。<br>
-    <b>A A+W W+D</b>　先按 A，再按两组组合键。用 + 同时按下。<br>
-    <b>U@200ms</b>　按住 U 200 毫秒，松开后立即进入下一步。<br>
-    <b>等待700ms</b>　额外等待 700 毫秒。也兼容旧版 &#96;700 和空700ms。<br>
-    <b>鼠标右键 X1 X2</b>　点击右键、侧后、侧前，沿用默认按住时长。<br>
-    <b>lp52 rp20 x150</b>　左键 52、右键 20、侧后键 50 毫秒。<br>
-    <b>Ctrl+鼠标左键</b>　可用于触发，也可作为一个动作。</p>
-    <h3>时间怎么看</h3>
-    <p>卡片上方是开始时刻，下方是按住或等待时长。普通按键从按下到下一步默认间隔 80 ms，
-    含按住的 10 ms。若按住更久，会先松开。按默认设置，W 等待200ms E 在第 280 ms 按下 E。
-    直接写 W@10ms 等待200ms E 则在第 210 ms 按下 E。</p>
+    <p>添加宏，填入触发键 <b>Alt+Q</b>，点「填入示例」和「模拟播放」检查顺序。保存后开始监听，在记事本按下并松开 Alt+Q。测试前切到英文输入法。</p>
+    <h3>编排动作</h3>
+    <p>点「按键」后按一次键。点「组合键」后一起按下 Q 和 W，松开生成一张 Q+W 卡片。点「连续录入」可依次输入多个动作，包括 Ctrl+C 等快捷键。Esc 或失焦结束录入。Esc 本身和键鼠组合可以用「选键」添加。</p>
+    <p>拖动排序，双击换键，右键插入或拆分。选中卡片后可用 Ctrl+C / Ctrl+V、Delete，Ctrl+Z 撤销，Ctrl+Y 重做。</p>
+    <h3>重复和时间</h3>
+    <p>选中卡片设置执行次数（含首次），次间隔从松开到下次按下。整条宏按轮执行，轮间隔只在两轮之间等待。点「展开执行顺序」查看每次按下的基准时间。模拟播放不会发送输入。</p>
+    <p>「本宏时间」默认跟随全局，选择「本宏自定义」后可设置按下间隔和默认按住。普通按键的按下间隔默认 80 ms，包含 10 ms 按住时间。直接改卡片的「按住时长」后，最后一次松开即进入下一步。点「恢复默认」可重新使用本宏时间。拆分后的「后间隔」保留原动作的次间隔。</p>
+    <p>时间浮动默认关闭，可跟随全局、始终关闭或为本宏独立设置，0% 表示固定。</p>
     <h3>监听与停止</h3>
     <p>触发键会传给前台程序。请避开已有快捷键。组合中先按修饰键，再按主键，
     松开修饰键后才执行。按住不会连发，执行中忽略新触发。
@@ -144,183 +140,678 @@ def help_dialog(parent):
     dialog.exec()
 
 
+@dataclass(frozen=True)
+class InvalidStep(Step):
+    problem: str = ""
+
+
 class Editor(QDialog):
+    clipboard = None
+
     def __init__(self, parent, items, settings, index=None, copy=False):
         super().__init__(parent)
         self.settings = settings
+        self.default = timing(settings)
         self.others = [item for i, item in enumerate(items) if copy or i != index]
         self.original = items[index] if index is not None else {}
+        self.history = []
+        self.future = []
+        self.loading = True
+        self.replacing = False
+        self.insertion = None
+        self.issue = ""
+        try:
+            self.macro = macro_options(self.original)
+        except ValueError as exc:
+            self.macro = Macro(())
+            self.issue = f"{exc}，请重新设置执行参数"
+        try:
+            actions = action_tokens(self.original.get("sequence", []))
+        except ValueError as exc:
+            actions = [str(exc)]
+        steps = []
+        for action in actions:
+            try:
+                steps.append(decode_action(action))
+            except ValueError as exc:
+                steps.append(InvalidStep(("待修复",), problem=str(exc)))
+        self.macro = replace(self.macro, steps=tuple(steps))
+        self.index = len(steps) - 1
         title = "复制宏" if copy else "编辑宏" if self.original else "添加宏"
         self.setWindowTitle(title)
-        self.resize(620, 469)
-        layout = box(self, True, 7, 16)
+        self.resize(740, 540)
+        layout = box(self, True, 9, 16)
         header = box()
         header.addWidget(caption(title, "title"))
-        header.addStretch()
-        header.addWidget(button("填写帮助", lambda: help_dialog(self), "link", "help"))
+        self.trigger_error = caption("", "error")
+        self.trigger_error.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        header.addWidget(self.trigger_error, 1)
+        header.addWidget(button("填入示例", self.example, "link"))
+        header.addWidget(button("使用指南", lambda: help_dialog(self), "link", "help"))
         layout.addLayout(header)
-        names = box(gap=18)
-        left = box(vertical=True, gap=6)
-        left.addWidget(caption("触发键", "heading"))
+        fields = box(gap=7)
+        fields.addWidget(caption("触发键", "heading"))
         self.hotkey = Capture()
-        trigger_row = capture_row(self.hotkey)
-        mouse = button("鼠标")
-        menu = QMenu(mouse)
-        for value in MOUSE.values():
-            menu.addAction(value, lambda checked=False, v=value: self.hotkey.setText(v))
-        mouse.setMenu(menu)
-        trigger_row.addWidget(mouse)
-        left.addLayout(trigger_row)
-        names.addLayout(left, 3)
-        right = box(vertical=True, gap=6)
-        right.addWidget(caption("名称", "heading"))
-        self.name = QLineEdit(self.original.get("name", ""))
-        self.name.setPlaceholderText("选填，方便查找")
-        right.addWidget(self.name)
-        names.addLayout(right, 2)
-        layout.addLayout(names)
-        line = box()
-        line.addWidget(caption("按键序列", "heading"))
-        line.addWidget(caption("空格分步，+ 同时按下", "muted"))
-        line.addStretch()
-        line.addWidget(button("填入示例", self.example, "link"))
-        layout.addLayout(line)
-        self.sequence = QPlainTextEdit()
-        self.sequence.setTabChangesFocus(True)
-        self.sequence.setMinimumHeight(56)
-        self.sequence.setPlaceholderText("例如  上 下 Z 等待700ms U@200ms")
-        layout.addWidget(self.sequence, 1)
-        tools = box(gap=6)
-        for key, token in zip("←↑↓→", ("左", "上", "下", "右")):
-            tools.addWidget(
-                button(key, lambda checked=False, t=token: self.insert(t), tip=token + "方向键")
-            )
-        mouse = button("鼠标动作")
-        menu = QMenu(mouse)
-        for value in MOUSE.values():
-            menu.addAction(value, lambda checked=False, v=value: self.insert(v))
-        mouse.setMenu(menu)
-        tools.addWidget(mouse)
-        tools.addStretch()
-        self.ms = QSpinBox()
-        self.ms.setButtonSymbols(QSpinBox.NoButtons)
-        self.ms.setRange(1, 60000)
-        self.ms.setSuffix(" ms")
-        self.ms.setValue(200)
-        tools.addWidget(self.ms)
-        tools.addWidget(button("插入等待", lambda: self.insert(f"等待{self.ms.value()}ms")))
-        tools.addWidget(button("设为长按", self.hold, tip="修改光标所在按键的按住时长"))
-        layout.addLayout(tools)
-        self.error = caption("", "error")
-        self.error.setWordWrap(True)
-        self.error.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        layout.addWidget(self.error)
-        self.preview = Preview()
-        self.preview.strip.setCursor(Qt.PointingHandCursor)
-        self.preview.strip.setToolTip("点击动作，选中上面的对应文字")
-        self.preview.strip.clicked.connect(self.select_step)
-        layout.addWidget(self.preview)
-        footer = box()
-        footer.addWidget(caption("模拟播放不会发送按键", "muted"))
-        footer.addStretch()
-        footer.addWidget(button("取消", self.reject))
-        self.save = button("保存宏", self.accept, "primary")
-        self.save.setDefault(True)
-        footer.addWidget(self.save)
-        layout.addLayout(footer)
         if not copy:
             self.hotkey.setText(self.original.get("trigger_key", ""))
-        self.sequence.setPlainText(" ".join(self.original.get("sequence", [])))
-        self.sequence.moveCursor(self.sequence.textCursor().MoveOperation.End)
-        self.hotkey.textChanged.connect(self.refresh)
-        self.sequence.textChanged.connect(self.refresh)
-        self.refresh()
+        fields.addLayout(capture_row(self.hotkey), 3)
+        mouse = button("鼠标")
+        menu = QMenu(mouse)
+        for name in MOUSE.values():
+            menu.addAction(name, lambda checked=False, v=name: self.hotkey.setText(v))
+        mouse.setMenu(menu)
+        fields.addWidget(mouse)
+        fields.addSpacing(9)
+        fields.addWidget(caption("名称", "heading"))
+        self.name = QLineEdit(self.original.get("name", ""))
+        self.name.setPlaceholderText("选填")
+        fields.addWidget(self.name, 2)
+        layout.addLayout(fields)
+        layout.addWidget(rule())
+        tools = box(gap=5)
+        self.heading = caption("动作序列", "heading")
+        tools.addWidget(self.heading)
+        tools.addStretch()
+        self.undo = button(
+            "撤销", lambda: self.restore(self.history, self.future), "flat", tip="撤销 Ctrl+Z"
+        )
+        self.redo = button(
+            "重做", lambda: self.restore(self.future, self.history), "flat", tip="重做 Ctrl+Y"
+        )
+        self.record = Recorder()
+        self.record.captured.connect(self.capture)
+        self.record.changed.connect(self.record_state)
+        self.record.warning.connect(self.warn)
+        self.record.pending_text.connect(self.heading.setText)
+        self.add_button = button(
+            "按键",
+            lambda: self.begin_insert(len(self.macro.steps), "key"),
+            "",
+            "plus",
+            "按一次键，追加一个动作",
+        )
+        self.combo_button = button(
+            "组合键",
+            lambda: self.begin_insert(len(self.macro.steps), "combo"),
+            "",
+            "plus",
+            "一起按下多个键，松开后生成一张卡片",
+        )
+        self.mouse_button = button("鼠标", symbol="mouse")
+        mouse_menu = QMenu(self.mouse_button)
+        for key, title in MOUSE.items():
+            mouse_menu.addAction(
+                title, lambda checked=False, k=key: self.edit(len(self.macro.steps), 0, Step((k,)))
+            )
+        self.mouse_button.setMenu(mouse_menu)
+        self.wait_button = button("等待", lambda: self.add_wait(len(self.macro.steps)), symbol="clock")
+        pick = button(
+            "选键",
+            lambda: self.pick(len(self.macro.steps)),
+            "flat",
+            tip="手动选择 Esc、特殊键或键鼠组合",
+        )
+        for b in (
+            self.undo,
+            self.redo,
+            self.add_button,
+            self.combo_button,
+            self.mouse_button,
+            self.wait_button,
+            pick,
+            self.record,
+        ):
+            tools.addWidget(b)
+        self.edit_tools = (self.add_button, self.combo_button, self.mouse_button, self.wait_button, pick)
+        layout.addLayout(tools)
+        self.scroll = QScrollArea()
+        self.scroll.setMinimumHeight(93)
+        self.scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.cards = Cards(self.scroll)
+        self.cards.selected.connect(self.select)
+        self.cards.replace.connect(self.replace_key)
+        self.cards.moved.connect(self.move)
+        self.cards.insert.connect(self.add_menu)
+        self.cards.commands.connect(self.command)
+        self.cards.menu.connect(self.context_menu)
+        layout.addWidget(self.scroll, 1)
+        self.build_panel(layout)
+        layout.addWidget(rule())
+        defaults = box(gap=7)
+        defaults.addWidget(caption("本宏时间", "heading"))
+        self.time_mode = ChoiceBox(["跟随全局", "本宏自定义"])
+        defaults.addWidget(self.time_mode)
+        self.time_fields = QFrame()
+        custom = box(self.time_fields, gap=7)
+        self.interval = spin()
+        self.hold = spin()
+        self.interval.setToolTip("普通动作从本次按下到下一步开始的时间，包含按住时长")
+        self.hold.setToolTip("本宏所有未单独指定时长的按键与鼠标动作")
+        for title, control in (("按下间隔", self.interval), ("默认按住", self.hold)):
+            custom.addWidget(caption(title))
+            custom.addWidget(control)
+        defaults.addWidget(self.time_fields)
+        defaults.addStretch()
+        layout.addLayout(defaults)
+        self.time_mode.currentIndexChanged.connect(self.change_time_mode)
+        self.interval.valueChanged.connect(lambda v: self.override_time("interval", v))
+        self.hold.valueChanged.connect(lambda v: self.override_time("hold", v))
+        row = box(gap=7)
+        row.addWidget(caption("整条宏", "heading"))
+        self.rounds = spin(MAX_REPEAT, 1, " 轮")
+        self.round_gap = spin()
+        self.round_gap_label = caption("轮间隔")
+        row.addWidget(self.rounds)
+        row.addWidget(self.round_gap_label)
+        row.addWidget(self.round_gap)
+        row.addStretch()
+        row.addWidget(caption("时间浮动"))
+        self.mode = ChoiceBox(
+            ["跟随全局（" + ("开" if self.default.jitter else "关") + "）", "始终关闭", "本宏自定义"]
+        )
+        row.addWidget(self.mode)
+        layout.addLayout(row)
+        self.rates = Percentages()
+        layout.addWidget(self.rates)
+        self.preview = Preview(collapsible=True)
+        self.preview.progress.connect(self.cards.progress)
+        self.preview.strip.clicked.connect(self.select_event)
+        layout.addWidget(self.preview)
+        footer = box(gap=6)
+        self.error = caption("", "muted")
+        self.error.setWordWrap(True)
+        self.error.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.error, 1)
+        footer.addWidget(button("取消", self.reject))
+        self.save = button("保存宏", self.accept, "primary")
+        footer.addWidget(self.save)
+        layout.addLayout(footer)
+        self.hotkey.textChanged.connect(self.validate)
+        self.rounds.valueChanged.connect(self.options_changed)
+        self.round_gap.valueChanged.connect(self.options_changed)
+        self.rates.changed.connect(self.options_changed)
+        self.mode.currentIndexChanged.connect(self.options_changed)
+        self.render()
+        if self.issue:
+            self.warn(self.issue)
         self.hotkey.setFocus()
+
+    def build_panel(self, layout):
+        self.panel = QFrame()
+        self.panel.setObjectName("properties")
+        panel = box(self.panel, True, 6, 10)
+        bar = box(gap=4)
+        self.title = caption("", "heading")
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar.addWidget(self.title, 1)
+        self.split_button = button("拆分", self.split, "flat")
+        self.change_key = button("换键", self.replace_key, "flat")
+        for b in (
+            self.split_button,
+            self.change_key,
+            button("插入", lambda: self.add_menu(self.index + 1), "flat"),
+            button("复制", lambda: self.command("duplicate"), "flat", "copy"),
+            button("删除", lambda: self.command("delete"), "flat", "trash"),
+        ):
+            bar.addWidget(b)
+        panel.addLayout(bar)
+        row = box(gap=6)
+        self.hold_label = caption("按住时长")
+        self.reset_hold = button(
+            "恢复默认", lambda: self.update_current(replace(self.current, ms=None)), "link"
+        )
+        self.hold_hint = caption("", "muted")
+        self.hold_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar.insertWidget(1, self.hold_hint, 2)
+        self.ms = spin()
+        self.count = spin(MAX_REPEAT, 1, " 次")
+        self.gap = spin()
+        self.wait_label = caption("等待")
+        self.count_label = caption("执行")
+        self.gap_label = caption("次间隔")
+        self.after = spin()
+        self.after_label = caption("后间隔")
+        for w in (
+            self.wait_label,
+            self.hold_label,
+            self.ms,
+            self.reset_hold,
+            self.count_label,
+            self.count,
+            self.gap_label,
+            self.gap,
+            self.after_label,
+            self.after,
+        ):
+            row.addWidget(w)
+        row.addStretch()
+        panel.addLayout(row)
+        layout.addWidget(self.panel)
+        self.ms.setToolTip("直接修改可单独设置此动作的时长。自定义时松开即进入下一步。")
+        for spinbox in (self.ms, self.count, self.gap, self.after):
+            spinbox.valueChanged.connect(self.properties_changed)
+        self.gap.setToolTip("本次松开到下一次按下的时间")
+        self.after.setToolTip("拆分后保留的间隔，从松开到下张卡片开始")
+
+    @property
+    def current(self):
+        return self.macro.steps[self.index] if self.index >= 0 else None
+
+    def warn(self, text):
+        self.error.setStyleSheet(f"color:{c.error}")
+        self.error.setText(text)
+
+    def select(self, index):
+        self.index = index
+        self.cards.current = index
+        self.cards.update()
+        self.cards.reveal(index)
+        self.sync_panel()
+        self.validate()
+
+    def select_event(self, i):
+        self.select(self.preview.strip.slots[i].index)
+
+    def sync_panel(self):
+        self.loading = True
+        s = self.current
+        self.panel.setVisible(s is not None)
+        if s is not None:
+            self.title.setText(f"第 {self.index + 1} 步 · " + (label(s.keys) or "等待"))
+            self.title.setToolTip(self.title.text())
+            wait = not s.keys
+            self.wait_label.setVisible(wait)
+            self.hold_label.setVisible(not wait)
+            self.reset_hold.setVisible(not wait and s.ms is not None)
+            timing = self.macro.timing(self.default)
+            hint = f"沿用默认 · 按下间隔 {max(timing.interval, timing.hold)} ms"
+            if s.ms is not None:
+                hint = "自定义 · 松开即进入下一步"
+            if s.count > 1:
+                hint = "每次松开后等待次间隔" if s.ms is None else "自定义 · 最后松开即进入下一步"
+            if s.after is not None:
+                hint = f"松开后等待 {s.after} ms"
+            self.hold_hint.setText("" if wait else hint)
+            self.ms.setMinimum(
+                0 if wait or len(s.keys) == 1 and s.keys[0] in MOUSE or s.ms is None else 1
+            )
+            self.ms.setValue(timing.hold if s.ms is None else s.ms)
+            self.count.setValue(s.count)
+            self.gap.setValue(s.gap)
+            self.after.setValue(s.after or 0)
+            for w in (self.count_label, self.count, self.change_key):
+                w.setVisible(not wait)
+            for w in (self.gap_label, self.gap, self.split_button):
+                w.setVisible(s.count > 1)
+            self.after.setVisible(s.after is not None)
+            self.after_label.setVisible(s.after is not None)
+        self.loading = False
+
+    def properties_changed(self):
+        if self.loading or self.current is None:
+            return
+        s = self.current
+        ms = self.ms.value() if self.sender() is self.ms else s.ms
+        if ms == 0 and s.keys and (len(s.keys) > 1 or s.keys[0] not in MOUSE):
+            ms = 1
+        self.update_current(
+            replace(
+                s,
+                ms=ms,
+                count=self.count.value(),
+                gap=self.gap.value(),
+                after=self.after.value() if s.after is not None else None,
+            )
+        )
+
+    def change_time_mode(self, custom):
+        if self.loading:
+            return
+        timing = self.macro.timing(self.default)
+        self.commit(
+            replace(
+                self.macro,
+                interval=timing.interval if custom else None,
+                hold=timing.hold if custom else None,
+            ),
+            self.index,
+        )
+
+    def override_time(self, field, value):
+        if not self.loading:
+            self.commit(replace(self.macro, **{field: value}), self.index)
+
+    def options_changed(self):
+        if not self.loading:
+            self.commit(
+                replace(
+                    self.macro,
+                    rounds=self.rounds.value(),
+                    gap=self.round_gap.value(),
+                    mode=("inherit", "off", "custom")[self.mode.currentIndex()],
+                    amounts=self.rates.value(),
+                ),
+                self.index,
+            )
+
+    def commit(self, macro, index):
+        if macro == self.macro:
+            return
+        if len(macro.steps) > MAX_STEPS and len(macro.steps) >= len(self.macro.steps):
+            self.record.stop()
+            self.warn(f"最多 {MAX_STEPS} 张卡片，无法继续添加或拆分")
+            return
+        self.history.append((self.macro, self.index))
+        self.history = self.history[-100:]
+        self.future.clear()
+        self.macro, self.index = macro, index
+        self.render()
+
+    def restore(self, source, dest):
+        if source:
+            dest.append((self.macro, self.index))
+            self.macro, self.index = source.pop()
+            self.render()
+
+    def edit(self, start, remove, *steps):
+        new = self.macro.steps[:start] + steps + self.macro.steps[start + remove :]
+        self.commit(replace(self.macro, steps=new), min(len(new) - 1, start + max(0, len(steps) - 1)))
+
+    def update_current(self, step):
+        self.edit(self.index, 1, step)
+
+    def move(self, src, dst):
+        steps = list(self.macro.steps)
+        steps.insert(dst, steps.pop(src))
+        self.commit(replace(self.macro, steps=tuple(steps)), dst)
+
+    def split(self):
+        if self.current and self.current.count > 1:
+            self.edit(self.index, 1, *self.current.split())
+
+    def command(self, action):
+        s = self.current
+        if action == "paste" and Editor.clipboard:
+            self.edit(self.index + 1, 0, Editor.clipboard)
+        elif s:
+            if action == "delete":
+                self.edit(self.index, 1)
+            elif action == "copy":
+                Editor.clipboard = s
+            elif action == "duplicate":
+                self.edit(self.index + 1, 0, s)
+            elif action == "count":
+                self.count.setFocus()
+                self.count.selectAll()
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Undo):
+            self.undo.click()
+        elif (
+            event.matches(QKeySequence.Redo)
+            or event.key() == Qt.Key_Y
+            and event.modifiers() == Qt.ControlModifier
+        ):
+            self.redo.click()
+        else:
+            super().keyPressEvent(event)
+
+    def context_menu(self, index, pos):
+        menu = QMenu(self)
+        menu.addAction("在前面插入", lambda: self.add_menu(index))
+        menu.addAction("在后面插入", lambda: self.add_menu(index + 1))
+        menu.addAction("修改动作", lambda: QTimer.singleShot(0, self, self.replace_key))
+        menu.addAction("拆分重复动作", self.split).setEnabled(self.current.count > 1)
+        menu.addSeparator()
+        for title, cmd in (
+            ("复制动作   Ctrl+C", "copy"),
+            ("粘贴   Ctrl+V", "paste"),
+            ("创建副本", "duplicate"),
+            ("删除   Del", "delete"),
+        ):
+            menu.addAction(title, lambda checked=False, k=cmd: self.command(k)).setEnabled(
+                cmd != "paste" or Editor.clipboard is not None
+            )
+        menu.exec(pos)
+        menu.deleteLater()
+
+    def add_menu(self, index):
+        menu = QMenu(self)
+        modes = {
+            menu.addAction("按键"): "key",
+            menu.addAction("组合键"): "combo",
+            menu.addAction("连续录入"): "continuous",
+        }
+        choose = menu.addAction("手动选键")
+        sub = menu.addMenu("鼠标动作")
+        for k, title in MOUSE.items():
+            sub.addAction(title, lambda checked=False, key=k: self.edit(index, 0, Step((key,))))
+        menu.addAction("等待", lambda: self.add_wait(index))
+        action = menu.exec(QCursor.pos())
+        menu.deleteLater()
+        if action in modes:
+            # Let the popup restore focus before arming the recorder.
+            mode = modes[action]
+            QTimer.singleShot(0, self, lambda: self.begin_insert(index, mode))
+        elif action == choose:
+            self.pick(index)
+
+    def pick(self, index, replace_existing=False):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("选择按键或组合")
+        layout = box(dialog, True, 10, 14)
+        layout.addWidget(caption("依次点选同一组合的键，最多 6 个。", "muted"))
+        result = caption("", "heading")
+        layout.addWidget(result)
+        choices = QListWidget()
+        choices.setViewMode(QListWidget.IconMode)
+        choices.setMovement(QListWidget.Static)
+        choices.setResizeMode(QListWidget.Adjust)
+        choices.setGridSize(QSize(90, 32))
+        keys = tuple(MOUSE) + tuple(VK)
+        choices.addItems([label((k,)) for k in keys])
+        layout.addWidget(choices)
+        selected = []
+        done = button("确定", dialog.accept, "primary")
+        done.setEnabled(False)
+
+        def choose(item):
+            k = keys[choices.row(item)]
+            if k in selected:
+                selected.remove(k)
+            elif len(selected) < 6:
+                selected.append(k)
+            result.setText(label(selected))
+            done.setEnabled(bool(selected))
+
+        choices.itemClicked.connect(choose)
+        layout.addWidget(done)
+        dialog.resize(520, 400)
+        if dialog.exec():
+            combo = chord(label(selected))
+            if replace_existing:
+                self.swap_keys(combo)
+            else:
+                self.edit(index, 0, Step(combo))
+        dialog.deleteLater()
+
+    def add_wait(self, index):
+        self.edit(index, 0, Step((), 200))
+        self.ms.setFocus()
+        self.ms.selectAll()
+
+    def begin_insert(self, index, mode="continuous"):
+        self.insertion = index
+        self.replacing = False
+        self.record.start(mode)
+
+    def replace_key(self):
+        if not self.current:
+            return
+        if not self.current.keys:
+            self.ms.setFocus()
+            self.ms.selectAll()
+        elif any(k in MOUSE for k in self.current.keys):
+            self.pick(self.index, True)
+        else:
+            self.replacing = True
+            self.record.start("replace")
+
+    def swap_keys(self, keys):
+        s = self.current
+        if isinstance(s, InvalidStep):
+            self.update_current(Step(keys))
+        else:
+            ms = 1 if s.ms == 0 and (len(keys) > 1 or keys[0] not in MOUSE) else s.ms
+            self.update_current(replace(s, keys=keys, ms=ms))
+
+    def record_state(self, on):
+        for tool in self.edit_tools:
+            tool.setVisible(not on)
+        if on:
+            self.preview.stop()
+            if not self.replacing and self.insertion is None:
+                self.insertion = self.index + 1
+        else:
+            self.insertion = None
+            self.replacing = False
+        self.validate()
+
+    def capture(self, keys):
+        if self.replacing:
+            self.swap_keys(keys)
+            self.record.stop()
+        else:
+            pos = self.insertion
+            self.edit(pos, 0, Step(keys))
+            if self.record.mode != "continuous":
+                self.record.stop()
+            elif self.record.recording:
+                self.insertion = pos + 1
 
     def example(self):
         if (
-            self.sequence.toPlainText().strip()
-            and QMessageBox.question(self, "填入示例", "替换当前按键序列？") != QMessageBox.Yes
+            self.macro.steps
+            and QMessageBox.question(self, "填入示例", "替换当前动作序列？") != QMessageBox.Yes
         ):
             return
         if not self.hotkey.text():
             self.hotkey.setText("Alt+Q")
-        self.sequence.setPlainText("W 等待200ms E")
-        self.sequence.moveCursor(self.sequence.textCursor().MoveOperation.End)
+        self.commit(replace(self.macro, steps=parse("W 等待200ms E")), 2)
 
-    def insert(self, token):
-        cursor = self.sequence.textCursor()
-        text = self.sequence.toPlainText()
-        pos = cursor.selectionStart()
-        prefix = " " if pos and not text[pos - 1].isspace() and text[pos - 1] != "+" else ""
-        cursor.insertText(prefix + token + " ")
-        self.sequence.setTextCursor(cursor)
-        self.sequence.setFocus()
+    def render(self):
+        self.loading = True
+        m = self.macro
+        self.heading.setText(f"动作序列 · {len(m.steps)}")
+        self.undo.setEnabled(bool(self.history))
+        self.redo.setEnabled(bool(self.future))
+        self.rounds.setValue(m.rounds)
+        self.round_gap.setValue(m.gap)
+        self.round_gap.setVisible(m.rounds > 1)
+        self.round_gap_label.setVisible(m.rounds > 1)
+        self.mode.setCurrentIndex(("inherit", "off", "custom").index(m.mode))
+        self.rates.load(m.amounts)
+        self.rates.setVisible(m.mode == "custom")
+        effective = m.timing(self.default)
+        self.interval.setValue(effective.interval)
+        self.hold.setValue(effective.hold)
+        overridden = m.interval is not None or m.hold is not None
+        self.time_mode.setCurrentIndex(int(overridden))
+        self.time_fields.setVisible(overridden)
+        self.time_mode.setToolTip(
+            f"全局按下间隔 {self.default.interval} ms，默认按住 {self.default.hold} ms"
+        )
+        self.cards.load(m.steps, self.index, effective.hold)
+        self.sync_panel()
+        valid = any(s.keys for s in m.steps) and not any(isinstance(s, InvalidStep) for s in m.steps)
+        self.preview.load(Plan(m, self.default) if valid else None)
+        self.validate()
 
-    def select_step(self, index):
-        match = list(tokens_of(self.sequence.toPlainText()))[index]
-        cursor = self.sequence.textCursor()
-        cursor.setPosition(match.start())
-        cursor.setPosition(match.end(), cursor.MoveMode.KeepAnchor)
-        self.sequence.setTextCursor(cursor)
-        self.sequence.setFocus()
-
-    def hold(self):
-        text = self.sequence.toPlainText()
-        cursor = self.sequence.textCursor()
-        pos = cursor.selectionStart()
-        match = None
-        for token in tokens_of(text):
-            if token.start() > pos:
-                break
-            match = token
-        try:
-            if not match:
-                raise ValueError
-            step = parse(match.group())[0]
-        except ValueError:
-            self.error.setText("请先把光标移到要长按的键上")
-            return
-        cursor.setPosition(match.start())
-        cursor.setPosition(match.end(), cursor.MoveMode.KeepAnchor)
-        cursor.insertText(f"{label(step.keys)}@{self.ms.value()}ms")
-        self.sequence.setTextCursor(cursor)
-        self.sequence.setFocus()
-
-    def refresh(self):
-        raw = self.hotkey.text().strip()
-        text = self.sequence.toPlainText().strip()
+    def validate(self):
         self.save.setEnabled(False)
-        self.error.setObjectName("error")
-        self.error.style().unpolish(self.error)
-        self.error.style().polish(self.error)
-        self.error.clear()
-        try:
-            steps = parse(text)
-        except ValueError as exc:
-            if text:
-                self.error.setText(str(exc)[:150])
-            self.preview.load(())
+        self.error.setStyleSheet("")
+        raw = self.hotkey.text().strip()
+        problem = ""
+        keys = ()
+        if not self.hotkey.recording:
+            try:
+                if not raw:
+                    raise ValueError("请填写触发键")
+                keys = validate_trigger(raw, self.others, self.settings["toggle"])
+            except ValueError as exc:
+                problem = str(exc)[:80]
+        self.trigger_error.setText(problem)
+        self.trigger_error.setToolTip(problem)
+        self.hotkey.setStyleSheet(f"border:1px solid {c.error};" if problem else "")
+        self.heading.setText(f"动作序列 · {len(self.macro.steps)}")
+        self.heading.setStyleSheet("")
+        if self.record.recording:
+            self.heading.setText(
+                {
+                    "replace": "按下新键或组合键",
+                    "key": "请按一个键",
+                    "combo": "请同时按下组合键",
+                    "continuous": f"连续录入中 · {len(self.macro.steps)} 张卡片",
+                }[self.record.mode]
+            )
+            self.heading.setStyleSheet(f"color:{c.accent}")
+            self.error.setText(
+                {
+                    "replace": "按下新按键或组合键 · Esc 取消",
+                    "key": "请按一个键 · Esc 取消",
+                    "combo": "按住第一个键，再按其他键，松开完成 · Esc 取消",
+                    "continuous": "正在录入 · 支持组合键 · Esc 结束",
+                }[self.record.mode]
+            )
+            self.error.setStyleSheet(f"color:{c.accent}")
             return
-        t = timing(self.settings)
-        self.preview.load(timeline(steps, t), t.jitter)
-        try:
-            if not raw:
-                raise ValueError("请填写触发键")
-            keys = trigger(raw)
-            self.item = {**self.original, "trigger_key": "+".join(keys), "sequence": text.split()}
-            compile_item(self.item, self.others, self.settings["toggle"])
-        except ValueError as exc:
-            self.error.setText(str(exc)[:150])
+        m = self.macro
+        for i, s in enumerate(m.steps):
+            if isinstance(s, InvalidStep):
+                self.warn(f"第 {i + 1} 步需换键或删除：{s.problem}"[:110])
+                return
+        if not m.steps:
+            self.error.setText("请添加按键或鼠标动作")
             return
-        self.save.setEnabled(True)
-        self.error.setObjectName("muted")
-        self.error.setText("点下方动作可选中对应文字，再修改时长或替换按键")
-        self.error.style().unpolish(self.error)
-        self.error.style().polish(self.error)
+        try:
+            self.item = {
+                **self.original,
+                "trigger_key": "+".join(keys),
+                "sequence": [encode_action(s) for s in m.steps],
+                "repeat_count": m.rounds,
+                "repeat_interval_ms": m.gap,
+                "jitter_mode": m.mode,
+                "jitter_percent": asdict(m.amounts),
+            }
+            for field, value in (("key_interval_ms", m.interval), ("key_hold_ms", m.hold)):
+                if value is None:
+                    self.item.pop(field, None)
+                else:
+                    self.item[field] = value
+            compile_macro(self.item)
+        except ValueError as exc:
+            self.warn(str(exc)[:110])
+            return
+        self.save.setEnabled(bool(keys))
+        effective = m.timing(self.default)
+        text = "拖动卡片排序 · 双击换键 · 模拟播放不会发送按键"
+        if effective.jitter:
+            samples = []
+            for title, ms, pct in (
+                ("次间隔", self.current.gap if self.current.count > 1 else None, effective.amounts.gap),
+                ("轮间隔", m.gap if m.rounds > 1 else None, effective.amounts.rounds),
+            ):
+                if ms is not None:
+                    samples.append(
+                        f"{title} {max(int(ms > 0), round(ms * (1 - pct / 100)))}–{round(ms * (1 + pct / 100))} ms"
+                    )
+            text = " · ".join(samples) or "已开启随机浮动，预览显示基准时间"
+        self.error.setText(text)
 
     def accept(self):
-        self.refresh()
+        self.validate()
         if self.save.isEnabled():
             self.item["name"] = self.name.text().strip()
             super().accept()
@@ -338,21 +829,26 @@ class Settings(QDialog):
         t = timing(values)
         self.interval = QSpinBox()
         self.hold = QSpinBox()
-        for title, spin, value in [
+        for title, control, value in [
             ("按下间隔", self.interval, t.interval),
             ("默认按住", self.hold, t.hold),
         ]:
-            spin.setButtonSymbols(QSpinBox.NoButtons)
-            spin.setRange(0, 60000)
-            spin.setValue(value)
-            spin.setSuffix(" ms")
+            control.setButtonSymbols(QSpinBox.NoButtons)
+            control.setRange(0, 60000)
+            control.setValue(value)
+            control.setSuffix(" ms")
             times.addWidget(caption(title))
-            times.addWidget(spin, 1)
+            times.addWidget(control, 1)
         layout.addLayout(times)
         layout.addWidget(caption("按下间隔包含按住时间。指定长按时，松开即进入下一步。", "muted"))
-        self.jitter = QCheckBox("沿用旧版的随机时间浮动")
+        self.jitter = QCheckBox("启用随机时间浮动")
         self.jitter.setChecked(values["jitter"])
         layout.addWidget(self.jitter)
+        self.rates = Percentages()
+        self.rates.load(t.amounts)
+        self.rates.setVisible(t.jitter)
+        self.jitter.toggled.connect(self.rates.setVisible)
+        layout.addWidget(self.rates)
         layout.addWidget(rule())
         row = box()
         row.addWidget(caption("监听开关"))
@@ -395,6 +891,7 @@ class Settings(QDialog):
                     "key_interval": self.interval.value() / 1000,
                     "key_up_interval": self.hold.value() / 1000,
                     "jitter": self.jitter.isChecked(),
+                    "jitter_percent": asdict(self.rates.value()),
                     "target": self.target.text().strip(),
                     "toggle": "+".join(trigger(raw)) if raw else "",
                     "tray": self.tray.isChecked(),

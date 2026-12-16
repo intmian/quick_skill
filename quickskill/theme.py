@@ -59,15 +59,33 @@ def apply_theme(dark):
     ):
         palette.setColor(role, QColor(value))
     app.setPalette(palette)
-    mark = "check-dark.svg" if dark else "check.svg"
-    check = Path(__file__).with_name(mark).as_posix()
-    app.setStyleSheet(STYLE.substitute(vars(colors), check='"' + check + '"'))
+
+    def asset(name):
+        return '"' + Path(__file__).with_name(name + ".svg").as_posix() + '"'
+
+    app.setStyleSheet(
+        STYLE.substitute(
+            vars(colors),
+            check=asset("check-dark" if dark else "check"),
+            up=asset("chevron-up"),
+            down=asset("chevron-down"),
+        )
+    )
 
 
 STYLE = Template("""
 * {font-family:"Microsoft YaHei UI","PingFang SC","Arial"; font-size:13px; color:$ink;}
 QMainWindow,QDialog,QWidget#body,QScrollArea,QTextBrowser {background:$paper;}
 QFrame#rule {background:$line;}
+QFrame#properties {background:$soft;border-radius:9px;}
+QComboBox {combobox-popup:0;padding:6px 10px;background:$surface;border:1px solid $border;border-radius:7px;}
+QComboBox:hover {border-color:$tick;}
+QComboBox:focus,QComboBox:on {border-color:$accent;}
+QComboBox::drop-down {width:24px;border:none;}
+QComboBox::down-arrow {image:url($down);width:12px;height:8px;}
+QComboBox QAbstractItemView {background:$surface;border:1px solid $border;padding:4px 0;outline:none;}
+QListWidget {background:$surface;selection-background-color:$accent;selection-color:$on_accent;}
+QScrollArea {border:none;}
 QLabel#title {font-size:19px;font-weight:650;}
 QLabel#brand {font-family:"Segoe UI","Arial";font-size:17px;font-weight:700;letter-spacing:-0.45px;}
 QLabel#heading {font-size:13px;font-weight:600;}
@@ -91,6 +109,13 @@ QPushButton:disabled,QPushButton#primary:disabled,QPushButton#link:disabled {bac
 QPushButton::menu-indicator {image:none;width:0;}
 QLineEdit,QSpinBox,QPlainTextEdit {padding:6px 9px;border:1px solid $border;border-radius:7px;background:$surface;selection-background-color:$accent;selection-color:$on_accent;}
 QLineEdit:focus,QPlainTextEdit:focus,QSpinBox:focus {border-color:$accent;}
+QSpinBox::up-button,QSpinBox::down-button {subcontrol-origin:border;width:24px;border:none;margin-right:3px;background:transparent;border-radius:4px;}
+QSpinBox::up-button {subcontrol-position:top right;margin-top:2px;}
+QSpinBox::down-button {subcontrol-position:bottom right;margin-bottom:2px;}
+QSpinBox::up-button:hover,QSpinBox::down-button:hover {background:$hover;}
+QSpinBox::up-button:pressed,QSpinBox::down-button:pressed {background:$border;}
+QSpinBox::up-arrow {image:url($up);width:12px;height:8px;}
+QSpinBox::down-arrow {image:url($down);width:12px;height:8px;}
 QTableView {background:$paper;border:none;outline:none;selection-background-color:$selection;selection-color:$ink;}
 QMenu {background:$surface;border:1px solid $border;padding:5px;}
 QMenu::item {padding:7px 20px 7px 18px;border-radius:4px;}

@@ -1,12 +1,13 @@
 """Render only visible rows. Keep the original JSON index across filters."""
 
 from dataclasses import dataclass
+from typing import Optional
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
-from .sequence import label, timeline
+from .sequence import Plan, label
 from .storage import compile_item
 from .theme import colors as c
 from .widgets import icon
@@ -17,23 +18,27 @@ class Row:
     values: tuple
     search: str
     error: str
-    slots: tuple
+    plan: Optional[Plan]
 
 
 def describe(item, timing, toggle):
     name = item.get("name", "") or "未命名"
     hotkey = item["trigger_key"]
-    raw = " ".join(item["sequence"])
+    raw = " ".join(s if isinstance(s, str) else s["action"] for s in item["sequence"])
     try:
-        keys, steps = compile_item(item, toggle=toggle)
-        slots = timeline(steps, timing)
-        values = (label(keys), name, "  ›  ".join(s.label for s in steps), f"{slots[-1].end} ms", "操作")
+        keys, macro = compile_item(item, toggle=toggle)
+        plan = Plan(macro, timing)
+        sequence = "  ›  ".join(s.label + (f" ×{s.count}" if s.count > 1 else "") for s in macro.steps)
+        if macro.rounds > 1:
+            sequence = f"{macro.rounds} 轮 · {sequence}"
+        duration = f"{plan.total} ms" if plan.total < 10000 else f"{plan.total / 1000:g} s"
+        values = (label(keys), name, sequence, duration, "操作")
         error = ""
     except ValueError as exc:
         values = (hotkey, name, raw, "待修复", "操作")
         error = str(exc)
-        slots = ()
-    return Row(values, " ".join((*values, raw, hotkey)).casefold(), error, slots)
+        plan = None
+    return Row(values, " ".join((*values, raw, hotkey)).casefold(), error, plan)
 
 
 class Macros(QAbstractTableModel):

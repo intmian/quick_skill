@@ -5,12 +5,16 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QRectF, QSize, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListView,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -115,6 +119,55 @@ def rule():
     return f
 
 
+def slot_title(slot):
+    name = label(slot.step.keys) or "等待"
+    if slot.step.count > 1:
+        name += f" {slot.iteration}/{slot.step.count}"
+    return name
+
+
+class ChoiceDelegate(QStyledItemDelegate):
+    """Keep the saved choice marked as keyboard or pointer focus moves."""
+
+    def sizeHint(self, option, index):
+        return QSize(
+            option.fontMetrics.horizontalAdvance(index.data()) + 52,
+            max(34, option.fontMetrics.height() + 14),
+        )
+
+    def paint(self, painter, option, index):
+        checked = self.parent().currentIndex() == index.row()
+        focused = option.state & (QStyle.State_Selected | QStyle.State_MouseOver)
+        rect = option.rect.adjusted(4, 1, -4, -1)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        if focused or checked:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(c.keys_bg if checked else c.hover))
+            painter.drawRoundedRect(rect, 5, 5)
+        painter.setFont(option.font)
+        painter.setPen(QColor(c.keys if checked else c.ink))
+        painter.drawText(rect.adjusted(10, 0, -24, 0), Qt.AlignVCenter | Qt.AlignLeft, index.data())
+        if checked:
+            x, y = rect.right() - 18, rect.center().y()
+            painter.setPen(QPen(QColor(c.accent), 1.8, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(x, y, x + 3, y + 3)
+            painter.drawLine(x + 3, y + 3, x + 9, y - 4)
+        painter.restore()
+
+
+class ChoiceBox(QComboBox):
+    def __init__(self, choices):
+        super().__init__()
+        view = QListView()
+        view.setMouseTracking(True)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setView(view)
+        self.setItemDelegate(ChoiceDelegate(self))
+        self.addItems(choices)
+        self.setMinimumWidth(max(self.fontMetrics().horizontalAdvance(s) for s in choices) + 56)
+
+
 class Strip(QWidget):
     """A scrollable, labeled sequence. Widths expand for holds and waits."""
 
@@ -139,9 +192,13 @@ class Strip(QWidget):
         weights = []
         for slot in self.slots:
             ms = slot.end - slot.start
-            title = label(slot.step.keys) or "等待"
+            title = slot_title(slot)
             widths.append(
-                max(62, self.fontMetrics().horizontalAdvance(title) + 22, len(str(slot.start)) * 8 + 28)
+                max(
+                    62,
+                    self.fontMetrics().horizontalAdvance(title) + 28,
+                    self.fontMetrics().horizontalAdvance(f"{slot.cycle}轮 · {slot.start} ms") + 6,
+                )
             )
             weights.append(min(5, 1 + (ms / 80) ** 0.65))
         viewport = self.parentWidget().width()
@@ -185,7 +242,9 @@ class Strip(QWidget):
             font.setPixelSize(11)
             painter.setFont(font)
             painter.setPen(QColor(c.muted))
-            painter.drawText(x, 0, width, 16, Qt.AlignLeft | Qt.AlignVCenter, f"{slot.start} ms")
+            painter.drawText(
+                x, 0, width, 16, Qt.AlignLeft | Qt.AlignVCenter, f"{slot.cycle}轮 · {slot.start} ms"
+            )
             painter.setPen(QColor(c.tick))
             for tick in range(x + 1, x + width, 8):
                 painter.drawLine(tick, 24, tick, 18 if tick == x + 1 else 22)
@@ -204,12 +263,15 @@ class Strip(QWidget):
             font.setPixelSize(13)
             font.setWeight(QFont.DemiBold)
             painter.setFont(font)
-            painter.drawText(x, 31, width, 22, Qt.AlignCenter, label(keys) or "等待")
+            painter.drawText(x, 31, width, 22, Qt.AlignCenter, slot_title(slot))
         painter.end()
 
 
 class Preview(QWidget):
-    def __init__(self):
+    progress = Signal(int, int)
+    PAGE = 64
+
+    def __init__(self, collapsible=False):
         super().__init__()
         layout = box(self, True, 3)
         layout.addWidget(rule())
@@ -217,10 +279,20 @@ class Preview(QWidget):
         self.graphic = caption("")
         self.graphic.setPixmap(icon("wave", c.accent).pixmap(16, 16))
         head.addWidget(self.graphic)
-        head.addWidget(caption("动作预览", "heading"))
+        self.expand = button("展开执行顺序", self.expand_order, "link")
+        self.expand.setCheckable(True)
+        self.expand.setVisible(collapsible)
+        self.expand.setChecked(not collapsible)
+        head.addWidget(self.expand)
         self.summary = caption("", "muted")
-        head.addWidget(self.summary)
-        head.addStretch()
+        self.summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.summary, 1)
+        self.back = button("‹", lambda: self.turn(-1), "flat", tip="上一页")
+        self.next = button("›", lambda: self.turn(1), "flat", tip="下一页")
+        self.number = caption("", "small")
+        for control in (self.back, self.number, self.next):
+            head.addWidget(control)
+        self.plan = None
         self.play = button(" 模拟播放", self.toggle, "flat", "play", "只高亮动作，不发送按键")
         head.addWidget(self.play)
         layout.addLayout(head)
@@ -233,6 +305,7 @@ class Preview(QWidget):
         self.scroll.viewport().installEventFilter(self)
         self.scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         layout.addWidget(self.scroll)
+        self.scroll.setVisible(not collapsible)
         self.timer = QTimer(self)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
@@ -243,16 +316,46 @@ class Preview(QWidget):
             self.strip.reflow()
         return super().eventFilter(obj, event)
 
-    def load(self, slots, jitter=False):
+    def load(self, plan):
         self.stop()
-        self.strip.load(slots)
+        self.plan = plan
+        self.offset = 0
+        self.play.setEnabled(bool(plan))
+        self.expand.setEnabled(bool(plan))
+        self.show_page()
+        self.describe()
+
+    def describe(self):
+        p = self.plan
+        text = "添加按键后即可预览"
+        if p:
+            prefix = f"每轮 {p.duration} ms × {p.macro.rounds} 轮 · " if p.macro.rounds > 1 else ""
+            text = f"{prefix}共 {p.actions} 次操作 · {'约 ' if p.timing.jitter else ''}{p.total} ms"
+        self.summary.setText(text)
+        self.summary.setToolTip(text)
+
+    def expand_order(self):
+        opened = self.expand.isChecked()
+        self.scroll.setVisible(opened)
+        self.expand.setText("收起执行顺序" if opened else "展开执行顺序")
+        self.show_page()
+
+    def turn(self, direction):
+        self.stop()
+        self.offset += direction * self.PAGE
+        self.show_page()
+
+    def show_page(self):
+        self.waiting = False
+        p = self.plan
+        size = p.size * p.macro.rounds if p else 0
+        for control in (self.back, self.number, self.next):
+            control.setVisible(self.expand.isChecked() and size > self.PAGE)
+        self.number.setText(f"{self.offset // self.PAGE + 1}/{(size + self.PAGE - 1) // self.PAGE}")
+        self.back.setEnabled(self.offset > 0)
+        self.next.setEnabled(self.offset + self.PAGE < size)
+        self.strip.load(tuple(p.page(self.offset, self.PAGE)) if p else ())
         self.scroll.horizontalScrollBar().setValue(0)
-        self.play.setEnabled(bool(slots))
-        self.summary.setText(
-            f"{len(slots)} 步   /   {'约 ' if jitter else ''}{slots[-1].end} ms"
-            if slots
-            else "添加按键后即可预览"
-        )
 
     def stop(self):
         self.timer.stop()
@@ -260,11 +363,13 @@ class Preview(QWidget):
         self.strip.update()
         self.play.setText(" 模拟播放")
         self.play.setIcon(icon("play"))
+        self.progress.emit(-1, 0)
+        self.describe()
 
     def toggle(self):
         if self.timer.isActive():
             self.stop()
-        elif self.strip.slots:
+        elif self.plan:
             self.elapsed.start()
             self.timer.start()
             self.play.setText(" 停止预览")
@@ -273,17 +378,34 @@ class Preview(QWidget):
 
     def tick(self):
         now = self.elapsed.elapsed()
-        if now >= self.strip.slots[-1].end + 180:
+        p = self.plan
+        if now >= p.total + 180:
             self.stop()
             return
-        index = next(
-            (i - 1 for i, s in enumerate(self.strip.slots) if s.start > now), len(self.strip.slots) - 1
-        )
+        absolute, card, n, cycle = p.locate(now)
+        page = absolute // self.PAGE * self.PAGE
+        if page != self.offset:
+            self.offset = page
+            self.show_page()
+        index = absolute - page
+        waiting = cycle < p.macro.rounds and now >= (cycle - 1) * p.period + p.duration
+        if waiting:
+            if not self.waiting:
+                self.strip.current = -1
+                self.strip.update()
+                self.progress.emit(-1, 0)
+                self.summary.setText(f"第 {cycle}/{p.macro.rounds} 轮完成 · 等待 {p.macro.gap} ms")
+                self.waiting = True
+            return
+        self.waiting = False
         if index != self.strip.current:
             self.strip.current = index
             x, width = self.strip.spans[index]
             self.scroll.ensureVisible(x + width // 2, 40, width // 2 + 2, 0)
             self.strip.update()
+            step = p.macro.steps[card]
+            self.summary.setText(f"第 {cycle}/{p.macro.rounds} 轮 · 第 {card + 1} 步 · {n}/{step.count}")
+            self.progress.emit(card, n)
 
 
 class KeyArt(QWidget):

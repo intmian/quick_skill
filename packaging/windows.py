@@ -58,6 +58,8 @@ def include(name):
             "pyside6.abi3.dll",
             "qwindows.dll",
             "qoffscreen.dll",
+            "qsvg.dll",
+            "qsvgicon.dll",
             "qschannelbackend.dll",
             "qtbase_zh_CN.qm",
         }:
@@ -107,6 +109,12 @@ def verify(folder):
         "_ctypes.pyd",
         "gui.py",
         "quickskill/logo.svg",
+        "quickskill/chevron-up.svg",
+        "quickskill/chevron-down.svg",
+        "quickskill/check.svg",
+        "quickskill/check-dark.svg",
+        "PySide6/plugins/imageformats/qsvg.dll",
+        "PySide6/plugins/iconengines/qsvgicon.dll",
         "PySide6/plugins/platforms/qwindows.dll",
         "PySide6/plugins/tls/qschannelbackend.dll",
     ):
