@@ -460,6 +460,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(e.scroll.verticalScrollBar().maximum(), 0)
         e.close()
 
+    @patch("quickskill.updates.__version__", "2.0.0")
     def test_update_fallback_does_not_follow_unknown_links(self):
         from unittest.mock import Mock
 
@@ -472,13 +473,17 @@ class DesktopTests(unittest.TestCase):
         api = updates.network.get.return_value
         api.attribute.return_value = 403
         page = updates.network.head.return_value
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as prompt:
+        with (
+            patch.object(QMessageBox, "question", return_value=QMessageBox.No) as prompt,
+            patch.object(QMessageBox, "information") as info,
+        ):
             updates.check(False)
             updates.check(True)
             updates.done()
             self.assertEqual(updates.network.head.call_args.args[0].url().toString(), LATEST)
             page.attribute.return_value = QUrl("/intmian/quick_skill/releases/tag/v2.1.0")
             updates.done()
+            info.assert_not_called()
             self.assertEqual(prompt.call_args.args[1], "发现新版本")
             prompt.reset_mock()
             updates.check(False)

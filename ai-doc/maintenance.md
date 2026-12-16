@@ -25,7 +25,9 @@ python packaging/windows.py
 3. 只带所需 Qt 模块和插件。独立运行库与源码放进 runtime，复制许可和使用说明，不读取仓库根目录个人 JSON。检查 PE 架构、启动器子系统、资源、运行库依赖和 ZIP 校验值。构建成功才替换 dist/QuickSkill-Windows-x64.zip。
 4. 修改 Logo 或版本时，更新 quickskill 下的 SVG、版本号和 packaging/launcher.rc，运行 `python packaging/icon.py`，再在 packaging 目录运行 `python -m ziglang rc -fo launcher.res launcher.rc`，一并提交更新后的资源。若 macOS SDK 与 Zig 的 rc 链接不兼容，可在 Windows 更新资源。常规打包不依赖本机资源编译器。
 
-GitHub Actions 的 Windows portable 工作流可手动触发，也在 PR、master 推送和 v 开头标签运行。它在 Windows 上跑单元测试，再把 ZIP 解压到带中文和空格的目录，从其他工作目录启动 exe，等待自动退出。常规构建只上传 Actions 产物。仅推送 v2.0.0 标签时，独立发布任务会在 Windows 验证成功后核对 SHA-256，并把相同 ZIP 和校验文件发布到 GitHub Release。
+GitHub Actions 的 Windows portable 工作流可手动触发，也在 PR、master 推送和 v 开头标签运行。它在 Windows 上跑单元测试，再把 ZIP 解压到带中文和空格的目录，从其他工作目录启动 exe，等待自动退出。常规构建只上传 Actions 产物。
+
+正式发布前更新应用版本、启动器资源、使用说明和 `docs/vX.Y.Z.md`。推送与应用版本完全匹配的 `vX.Y.Z` 标签后，工作流检查 Windows 测试、打包、启动和产品版本。通过后独立发布任务核对 SHA-256，发布同一份 ZIP 和校验文件。没有对应说明文件时使用 GitHub 自动生成的发行说明。普通分支推送不会创建 Release。
 
 ## 实机验收
 

@@ -1,4 +1,4 @@
-# Quick Skill 2.0 维护索引
+# Quick Skill 2.1 维护索引
 
 Windows x64 键鼠宏编辑器。Python 和 Qt 负责界面，Win32 负责全局监听和输入，Zig 交叉编译 Windows 启动器。
 

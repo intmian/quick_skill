@@ -1,4 +1,4 @@
-Quick Skill  2.0  |  Windows x64
+Quick Skill  2.1.0  |  Windows x64
 
 1. 把整个文件夹解压到可写目录，双击 QuickSkill.exe。请保留 runtime 文件夹。
 2. 点「试用示例」，先模拟播放，再保存。预览只亮起对应的动作。

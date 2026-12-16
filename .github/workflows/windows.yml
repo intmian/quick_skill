@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -37,6 +39,15 @@ jobs:
           if (!$process.WaitForExit(30000)) { throw "Application did not exit in time" }
           if ($process.ExitCode -ne 0) { throw "Application failed with code $($process.ExitCode)" }
           if (Test-Path "$folder/quick-skill.lock") { throw "Lock still present" }
+      - name: Check application and launcher versions
+        id: version
+        shell: pwsh
+        run: |
+          $version = python -c "from quickskill import __version__; print(__version__)"
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid version: $version" }
+          $exe = Get-Item "build/便携 测试/QuickSkill/QuickSkill.exe"
+          if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Launcher version mismatch" }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Record SHA-256 of the tested ZIP
         shell: pwsh
         run: |
@@ -53,7 +64,7 @@ jobs:
 
   release:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v2.0.0' && github.repository == 'intmian/quick_skill'
+    if: github.event_name == 'push' && github.repository == 'intmian/quick_skill' && github.ref == format('refs/tags/v{0}', needs.build.outputs.version)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -72,6 +83,10 @@ jobs:
         working-directory: dist
         run: |
           sha256sum -c QuickSkill-Windows-x64.zip.sha256
+          notes=(--generate-notes)
+          if [[ -s "../docs/$GITHUB_REF_NAME.md" ]]; then
+            notes=(--notes-file "../docs/$GITHUB_REF_NAME.md")
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Quick Skill 2.0.0 · Windows x64" --notes-file ../docs/v2.0.0.md \
+            --title "Quick Skill ${GITHUB_REF_NAME#v} · Windows x64" "${notes[@]}" \
             QuickSkill-Windows-x64.zip QuickSkill-Windows-x64.zip.sha256
